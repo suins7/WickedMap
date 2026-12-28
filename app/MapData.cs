@@ -3,9 +3,9 @@ namespace WickedMap;
 
 public sealed class Pt
 {
-    public string Id = "", Cat = "", Kind = "", Raw = "", Area = ""; public double X, Y, Z; public int Guid, Variant, Tier; public bool Once;
+    public string Id = "", Cat = "", Kind = "", Raw = "", Area = "", Shop = ""; public double X, Y, Z; public int Guid, Variant, Tier; public bool Once;
     /// <summary>会被采集或拿走的点（其余是设施、NPC 等）。</summary>
-    public bool Takeable;
+    public bool Takeable; /* 商人和发布悬赏的 NPC：会走动、换位置，要用实时坐标 */ public bool Npc => Cat is "商人" or "悬赏";
     /// <summary>重叠或互斥的点合并后，只画代表点；代表点的 Members 含自己。</summary>
     public Pt? Rep; public List<Pt> Members = new();
     /// <summary>游戏确认的实时情况：Here 为确实在场（商人会带实时坐标），Absent 为当前没有出现。</summary>
@@ -17,23 +17,23 @@ public sealed class Region
 {
     public string File { get; set; } = ""; public string Name { get; set; } = ""; public double X0 { get; set; } public double Z0 { get; set; } public double X1 { get; set; } public double Z1 { get; set; } public double Y0 { get; set; } public double Y1 { get; set; } public double Scale { get; set; }
     BitmapImage? _img;
-    [System.Text.Json.Serialization.JsonIgnore] public BitmapImage Image { get { if (_img == null) { _img = new BitmapImage(); _img.BeginInit(); _img.CacheOption = BitmapCacheOption.OnLoad; _img.UriSource = new Uri(Path.Combine(MapData.Dir, "maps", File)); _img.EndInit(); _img.Freeze(); } return _img; } }
+    [System.Text.Json.Serialization.JsonIgnore] public BitmapImage Image { get { if (_img == null) { _img = new BitmapImage(); _img.BeginInit(); _img.CacheOption = BitmapCacheOption.OnLoad; using var st = MapData.Open("maps/" + File); _img.StreamSource = st; _img.EndInit(); _img.Freeze(); } return _img; } }
     public void Unload() => _img = null;
     public bool Contains(double x, double z) => x >= X0 && x <= X1 && z >= Z0 && z <= Z1;
 }
 
 public static class MapData
 {
-    public static readonly string Dir = Path.Combine(AppContext.BaseDirectory, "data");
+    public static Stream Open(string name) => typeof(MapData).Assembly.GetManifestResourceStream(name) ?? throw new FileNotFoundException(name);
     static Color C(uint v) => Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v);
     public static readonly Dictionary<string, Style> Styles = new()
     {
-        ["关键道具"] = new("钥", C(0xFF4FA3), "重要"), ["宝箱"] = new("箱", C(0xFFB020), "重要"), ["发光物品"] = new("光", C(0xFFE36E), "重要"), ["上锁的门"] = new("锁", C(0xE07050), "重要"), ["Boss门"] = new("王", C(0xF04040), "重要"),
+        ["钥匙"] = new("钥", C(0xFF4FA3), "重要"), ["关键道具"] = new("要", C(0xFF9ACB), "重要"), ["宝箱"] = new("箱", C(0xFFB020), "重要"), ["发光物品"] = new("光", C(0xFFE36E), "重要"), ["上锁的门"] = new("锁", C(0xE07050), "重要"), ["Boss门"] = new("王", C(0xF04040), "重要"),
         ["木材"] = new("木", C(0x9CCB6B), "资源"), ["铜矿"] = new("铜", C(0xE08A4F), "资源"), ["铁矿"] = new("铁", C(0xA9B4C2), "资源"), ["银矿"] = new("银", C(0xE4ECF5), "资源"), ["挖掘点"] = new("挖", C(0xC79A63), "资源"), ["钓鱼点"] = new("鱼", C(0x58B7F0), "资源"),
         ["草药"] = new("草", C(0x57D68D), "采集"), ["蘑菇"] = new("菇", C(0xF2994A), "采集"), ["蔬果"] = new("果", C(0xEB6A6A), "采集"), ["螃蟹"] = new("蟹", C(0xD98CE0), "采集"),
-        ["低语点"] = new("语", C(0x7FE3E0), "设施"), ["商人"] = new("商", C(0xC5A3FF), "设施"), ["篝火"] = new("火", C(0xFF8855), "设施"), ["出入口"] = new("入", C(0x9FB8FF), "设施"), ["梯子"] = new("梯", C(0xB8A890), "设施"), ["床"] = new("床", C(0xB0C4DE), "设施"), ["加工台"] = new("工", C(0xC0C0A0), "设施"), ["公共箱"] = new("公", C(0xD0B080), "设施"), ["其他"] = new("其", C(0xBBBBBB), "设施"),
+        ["低语点"] = new("语", C(0x7FE3E0), "设施"), ["商人"] = new("商", C(0xC5A3FF), "设施"), ["悬赏"] = new("赏", C(0xFF8A7A), "设施"), ["篝火"] = new("火", C(0xFF8855), "设施"), ["出入口"] = new("入", C(0x9FB8FF), "设施"), ["梯子"] = new("梯", C(0xB8A890), "设施"), ["床"] = new("床", C(0xB0C4DE), "设施"), ["加工台"] = new("工", C(0xC0C0A0), "设施"), ["公共箱"] = new("公", C(0xD0B080), "设施"), ["其他"] = new("其", C(0xBBBBBB), "设施"),
     };
-    public static readonly HashSet<int> MerchantIds = new(), DoorIds = new(); public static List<Pt> Points = new(); public static List<Region> Regions = new();
+    public static readonly HashSet<int> MerchantIds = new(), DoorIds = new(), BountyIds = new(); public static List<Pt> Points = new(); public static List<Region> Regions = new();
     /// <summary>随机战利品的全部候选位置（刷新点编号 → 点）。</summary>
     public static readonly Dictionary<int, Pt> Loot = new();
     /// <summary>本次运行中确认已经刷出来的随机宝箱和发光物品。</summary>
@@ -42,26 +42,29 @@ public static class MapData
 
     public static void Load()
     {
-        using var d = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Dir, "points.json")));
+        Gates.Load(); using var d = JsonDocument.Parse(Open("points.json"));
         foreach (var e in d.RootElement.EnumerateArray())
         {
             string S(string k) => e.TryGetProperty(k, out var v) ? v.GetString() ?? "" : ""; int I(string k) => e.TryGetProperty(k, out var v) ? (int)v.GetInt64() : 0;
-            var p = new Pt { Cat = S("c"), Kind = S("t"), Raw = S("n"), Area = S("a"), X = e.GetProperty("x").GetDouble(), Y = e.GetProperty("y").GetDouble(), Z = e.GetProperty("z").GetDouble(), Guid = I("g"), Variant = I("v"), Tier = I("tier"), Once = I("once") == 1 };
-            p.Id = $"{p.Guid}@{p.X:0},{p.Z:0}"; p.Takeable = Styles.TryGetValue(p.Cat, out var s) && s.Group is "资源" or "采集" || p.Cat is "宝箱" or "发光物品" or "关键道具" or "上锁的门"; Points.Add(p); if (p.Cat == "商人") MerchantIds.Add(p.Guid); if (p.Cat == "上锁的门") { DoorIds.Add(p.Guid); p.Once = true; }
+            var p = new Pt { Cat = S("c"), Kind = S("t"), Raw = S("n"), Shop = S("k"), Area = S("a"), X = e.GetProperty("x").GetDouble(), Y = e.GetProperty("y").GetDouble(), Z = e.GetProperty("z").GetDouble(), Guid = I("g"), Variant = I("v"), Tier = I("tier"), Once = I("once") == 1 };
+            if (p.Kind == "钥匙") { p.Cat = "钥匙"; if (Gates.KeyBoxes.TryGetValue(p.Guid, out var kb) && kb.Conds.Length > 0) p.Variant = 2; }
+            p.Id = $"{p.Guid}@{p.X:0},{p.Z:0}"; p.Takeable = Styles.TryGetValue(p.Cat, out var s) && s.Group is "资源" or "采集" || p.Cat is "宝箱" or "发光物品" or "关键道具" or "钥匙" or "上锁的门"; Points.Add(p); if (p.Cat == "悬赏") BountyIds.Add(p.Guid); if (p.Npc) MerchantIds.Add(p.Guid); if (p.Cat == "上锁的门") { DoorIds.Add(p.Guid); p.Once = true; }
         }
         Merge();
-        using var ld = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Dir, "loot.json")));
+        QuestGuide.LoadTargets();
+        using var ld = JsonDocument.Parse(Open("loot.json"));
         foreach (var e in ld.RootElement.EnumerateArray())
         {
             var kind = e[1].GetString() ?? ""; double x = e[2].GetDouble(), y = e[3].GetDouble(), z = e[4].GetDouble();
             var p = new Pt { Guid = (int)e[0].GetInt64(), Kind = kind, Cat = kind.Contains("箱") ? "宝箱" : "发光物品", X = x, Y = y, Z = z, LX = x, LY = y, LZ = z, Area = e[5].GetString() ?? "", Random = true, Here = true }; p.Id = $"loot{p.Guid}"; p.Rep = p; p.Members.Add(p); Loot[p.Guid] = p;
         }
-        Regions = JsonSerializer.Deserialize<List<Region>>(File.ReadAllText(Path.Combine(Dir, "maps", "regions.json"))) ?? new();
+        Regions = JsonSerializer.Deserialize<List<Region>>(Open("maps/regions.json")) ?? new();
     }
+    // 商人合并：同一个人在各剧情阶段的位置，或同一家店换了人
     static bool Same(Pt a, Pt b)
     {
         if (a.Cat != b.Cat || a.Area != b.Area) return false; double d = Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z));
-        if (a.Cat == "商人") return a.Raw == b.Raw && d < 60; if (a.Cat == "宝箱") return d < 2.5; if (a.Cat == "上锁的门") return d < 2; if (a.Takeable) return a.Variant > 0 && b.Variant > 0 && a.Kind == b.Kind && d < 2; return d < 2;
+        if (a.Npc) return a.Raw == b.Raw && d < 60 || a.Shop == b.Shop && d < 6; if (a.Cat == "宝箱") return d < 2.5; if (a.Cat == "上锁的门") return d < 2; if (a.Takeable) return a.Variant > 0 && b.Variant > 0 && a.Kind == b.Kind && d < 2; return d < 2;
     }
     static void Merge()
     {

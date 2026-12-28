@@ -10,13 +10,22 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>WickedMap</AssemblyName>
     <RootNamespace>WickedMap</RootNamespace>
-    <Version>0.1.4</Version>
+    <Version>0.1.19</Version>
+    <!-- 自动更新用的 GitHub 仓库（用户名/仓库名）；留空时不显示更新功能 -->
+    <Repo>suins7/WickedMap</Repo>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="data\points.json;data\loot.json;data\maps\**" CopyToOutputDirectory="PreserveNewest" />
+    <AssemblyMetadata Include="Repo" Value="$(Repo)" />
+    <!-- 数据全部装进程序，运行时直接从内存读取 -->
+    <EmbeddedResource Include="data\points.json;data\loot.json;data\targets.json;data\quests.json;data\gates.json" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="data\maps\**" LogicalName="maps/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

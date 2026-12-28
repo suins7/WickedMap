@@ -18,7 +18,9 @@ public sealed unsafe class GameLink : IDisposable
     public readonly record struct Npc(int Guid, bool Spawned, double X, double Y, double Z);
     public sealed class Snapshot { public double X, Y, Z, Yaw; public bool Full; public List<Live> Entities = new(); public List<Npc> Npcs = new();
         /// <summary>已刷出的随机战利品：刷新点编号 → 是否已被打开或拿走。</summary>
-        public Dictionary<int, (bool Opened, string Kind)> Loot = new(); }
+        public Dictionary<int, (bool Opened, string Kind)> Loot = new();
+        /// <summary>当前任务目标；null 表示这次没有读到。</summary>
+        public Gates.State Gate = new(); public List<QuestGuide.Raw>? Quest; public Dictionary<int, (double X, double Y, double Z)> QuestNpcs = new(); }
     public string Status { get; private set; } = "未连接游戏";
 
     IntPtr _h; long _base; Process? _p; readonly Dictionary<string, int> _ids = new(StringComparer.Ordinal); int[] _flags = Array.Empty<int>();
@@ -96,7 +98,7 @@ public sealed unsafe class GameLink : IDisposable
         {
             LoadTypes(); long g = Game(); if ((Rd<int>(g + 0x2C0) & 2) == 0) { Status = "当前不是离线单人，已停止读取"; return null; }
             var f = Open(P(P(P(g + 0x410) + 0x18) + 0x18)); int hero = Id("HeroComponent"), tr = Id("TransformComponent"), link = Id("LinkedEntityComponent"), box = Id("ContainerComponent"), farm = Id("FarmableResourceComponent"), pend = Id("PendingRespawnComponent"), hp = Id("SimpleHealthComponent"), spn = Id("NpcSpawnerComponent"), data = Id("EntityInstanceData128Component"), dyn = Id("DynamicallySpawnedObjectComponent"), dspn = Id("DynamicSpawnerComponent"); var spots = new Dictionary<long, int>(); var objs = new Dictionary<long, (bool, string)>();
-            var s = new Snapshot { Full = full }; bool ok = false;
+            var s = new Snapshot { Full = full }; bool ok = false; if (full) { s.Quest = Quests(g); Saved(g); foreach (var (bk, bv) in _boxes) s.Gate.Boxes[bk] = bv; s.Gate.Saved = _saved; s.Gate.Quests = _prime; } var qn = s.Quest == null ? null : new HashSet<int>(QuestGuide.NpcIds(s.Quest));
             for (int e = 0; e < f.Cap; e++)
             {
                 bool h = Has(f, e, hero), l = full && Has(f, e, link); bool d = full && Has(f, e, dyn) && Has(f, e, box); if (!h && !l && !d) continue;
@@ -107,14 +109,18 @@ public sealed unsafe class GameLink : IDisposable
                         objs[Rd<long>(Comp(f, e, dyn, 16))] = (Has(f, e, pend) || Rd<byte>(Comp(f, e, box, 16) + 0xD) != 0, Has(f, e, data) && LootKinds.TryGetValue(Rd<uint>(Comp(f, e, data, 128)), out var lk) ? lk : "");
                     }
                     if (l && Has(f, e, dspn)) { long made = Rd<long>(Comp(f, e, dspn, 32) + 8); if (made != 0) spots[made] = (int)Rd<long>(Comp(f, e, link, 16)); }
-                    if (l) { bool gone = Has(f, e, pend) || Has(f, e, box) && Rd<byte>(Comp(f, e, box, 16) + 0xD) != 0 || Has(f, e, farm) && Has(f, e, hp) && Rd<long>(Comp(f, e, hp, 16)) <= 0; int gu = (int)Rd<long>(Comp(f, e, link, 16)); if (MapData.DoorIds.Contains(gu) && Has(f, e, data)) gone = Rd<byte>(Comp(f, e, data, 128) + 0x28) != 0; /* DoorInstanceData.IsOpen */ s.Entities.Add(new(gu, gone)); }
+                    if (l) { bool gone = Has(f, e, pend) || Has(f, e, box) && Rd<byte>(Comp(f, e, box, 16) + 0xD) != 0 || Has(f, e, farm) && Has(f, e, hp) && Rd<long>(Comp(f, e, hp, 16)) <= 0; int gu = (int)Rd<long>(Comp(f, e, link, 16)); if (MapData.DoorIds.Contains(gu) && Has(f, e, data)) gone = Rd<byte>(Comp(f, e, data, 128) + 0x28) != 0; if (Has(f, e, data) && (Gates.Doors.Contains(gu) || Gates.Ladders.Contains(gu))) s.Gate.Live[gu] = Rd<byte>(Comp(f, e, data, 128) + (Gates.Doors.Contains(gu) ? 0x28 : 0x29)) != 0; /* DoorInstanceData.IsOpen */ s.Entities.Add(new(gu, gone)); if (Gates.KeyBoxes.ContainsKey(gu)) s.Gate.Boxes[gu] = gone; }
+                    if (l && qn is { Count: > 0 } && Has(f, e, spn) && qn.Contains((int)Rd<long>(Comp(f, e, link, 16))))
+                    {
+                        long a = Comp(f, e, spn, 96); int ni = Rd<int>(a + 8), nv = Rd<int>(a + 12); if (Rd<byte>(a + 0x5B) != 0 && ni > 0 && ni < f.Cap && f.Info[ni * 4 + 1] == nv && Has(f, ni, tr)) { var n = Arr<int>(Comp(f, ni, tr, 32), 3); s.QuestNpcs[(int)Rd<long>(Comp(f, e, link, 16))] = (n[0] / 65536.0, n[1] / 65536.0, n[2] / 65536.0); }
+                    }
                     if (l && Has(f, e, spn) && MapData.MerchantIds.Contains((int)Rd<long>(Comp(f, e, link, 16))))
                     {
                         long a = Comp(f, e, spn, 96); int gid = (int)Rd<long>(a + 0x40), ni = Rd<int>(a + 8), nv = Rd<int>(a + 12); bool sp = Rd<byte>(a + 0x5B) != 0 && ni > 0 && ni < f.Cap && f.Info[ni * 4 + 1] == nv && Has(f, ni, tr);
                         if (sp) { var n = Arr<int>(Comp(f, ni, tr, 32), 3); s.Npcs.Add(new(gid, true, n[0] / 65536.0, n[1] / 65536.0, n[2] / 65536.0)); } else s.Npcs.Add(new(gid, false, 0, 0, 0));
                     }
                     if (!h || !Has(f, e, tr)) continue; var t = Arr<int>(Comp(f, e, tr, 32), 8); double x = t[0] / 65536.0, y = t[1] / 65536.0, z = t[2] / 65536.0;
-                    if (!ok) { double w = t[3], qx = t[4], qy = t[5], qz = t[6]; s.X = x; s.Y = y; s.Z = z; /* 标志位 1 表示存的是四元数；平时 0x14 处直接是水平朝向（弧度，正北为 0，顺时针为正） */ s.Yaw = (t[7] & 1) != 0 ? Math.Atan2(2 * (w * qy + qx * qz), w * w + qz * qz - qx * qx - qy * qy) : qy / 65536.0; ok = true; }
+                    if (!ok) { double w = t[3], qx = t[4], qy = t[5], qz = t[6]; s.X = x; s.Y = y; s.Z = z; /* 标志位 1 表示存的是四元数；平时 0x14 处直接是水平朝向（弧度，正北为 0，顺时针为正） */ s.Yaw = (t[7] & 1) != 0 ? Math.Atan2(2 * (w * qy + qx * qz), w * w + qz * qz - qx * qx - qy * qy) : qy / 65536.0; ok = true; if (full) s.Gate.Items = Items(f, e); }
                 }
                 catch (ReadFail) { }
             }
@@ -125,9 +131,96 @@ public sealed unsafe class GameLink : IDisposable
         catch (ReadFail) { Status = "等待进入存档"; return null; }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException) { Close(); Status = "与游戏的连接已断开"; return null; }
     }
+    /// <summary>QtnVerifiedData：只有模拟用的帧（game+0x10）才带，画面用的副本（game+0x410）里是空的。帧上没有时和游戏一样，从 +0x1B8 指向的帧取。</summary>
+    long Shared(long g)
+    {
+        long q = P(g + 0x10); foreach (int a in new[] { 0x10, 0x18, 0x20 }) try { long f = P(q + a); if (Rd<long>(f + 0x198) is > 0x10000 and var v || Rd<long>(P(f + 0x1B8) + 0x198) is > 0x10000 and var w && (v = w) != 0) return v; } catch (ReadFail) { } throw new ReadFail();
+    }
+    /// <summary>游戏自己维护的任务目标：NPC 种类、NPC 刷新点、带编号的物件三张表（QtnVerifiedData.PointsOfInterest）。</summary>
+    List<QuestGuide.Raw>? Quests(long g)
+    {
+        for (int k0 = 0; k0 < 2; k0++) try // 游戏可能正在改写，失败时再读一次
+            {
+                long v = Shared(g); var r = new List<QuestGuide.Raw>();
+                for (int i = 0; i < 3; i++) { long l = P(v + 0x208 + i * 8); int n = Rd<int>(l + 0x18), sz = i == 1 ? 0x18 : 0x20; if (n is < 0 or > 2000) throw new ReadFail(); if (n == 0) continue; var b = Arr<long>(P(l + 0x10) + 0x20, n * sz / 8); for (int k = 0; k < n; k++) r.Add(new(i, b[k * sz / 8 + 1], (int)b[k * sz / 8 + 2], b[k * sz / 8])); }
+                return r;
+            }
+            catch (ReadFail) { }
+        return null;
+    }
+    /// <summary>人物背包加上存档共用物品栏里每种物品的数量，和游戏检查钥匙时的算法一致（不含储物箱）。</summary>
+    Dictionary<long, int>? Items(Frame f, int hero)
+    {
+        try
+        {
+            int inv = Id("InventoryComponent"), own = Id("InventoryOwnerComponent"), e = hero; if (!Has(f, e, inv)) { if (!Has(f, e, own)) return null; e = Rd<int>(Comp(f, e, own, 8)); if (e <= 0 || e >= f.Cap || !Has(f, e, inv)) return null; }
+            long store = P(f.F + 0x1B0) + 0x18; var r = new Dictionary<long, int>(); Bag(store, Rd<long>(Comp(f, e, inv, 36) + 0x18), r);
+            long realm = Rd<long>(P(f.F + 0x368) + 0xB68); int i = (int)realm; if (i > 0 && i < f.Cap && f.Info[i * 4 + 1] == (int)(realm >> 32) && Has(f, i, inv)) Bag(store, Rd<long>(Comp(f, i, inv, 36) + 0x18), r); return r;
+        }
+        catch (ReadFail) { return null; }
+    }
+    /// <summary>InventoryStorage 里的一个物品栏：编号和版本对得上才读。</summary>
+    void Bag(long store, long iref, Dictionary<long, int> r)
+    {
+        long ents = P(P(store) + 0x10); int idx = (int)iref, ver = (int)(iref >> 32); if (idx < 0 || idx >= Rd<int>(ents + 0x18)) throw new ReadFail(); var h = Arr<long>(ents + 0x20 + idx * 0x20L, 4); if (ver == 0 || h[0] != ver * 2L) throw new ReadFail();
+        int n = (int)h[3]; if (n is < 0 or > 5000) throw new ReadFail(); if (n == 0) return; const int W = 0x1F8 / 8; var a = Arr<long>(h[2], n * W); for (int i = 0; i < n; i++) if ((a[i * W] & 0xFF) == 0) { long id = a[i * W + 4]; r[id] = r.GetValueOrDefault(id) + (int)((ulong)a[i * W + 3] >> 32 & 0xFFFF); }
+    }
+    /// <summary>开发用：在自己的内存里摆出同样的结构，检查背包读取。</summary>
+    public static string BagTest()
+    {
+        var g = new GameLink { _h = OpenProcess(0x0010 | 0x0400, false, Environment.ProcessId) }; byte* m = (byte*)NativeMemory.AllocZeroed(0x4000); long a = (long)m; long* store = (long*)m; store[0] = a + 0x100; *(long*)(m + 0x110) = a + 0x200; *(int*)(m + 0x218) = 4; byte* en = m + 0x220 + 2 * 0x20; *(long*)en = 7 * 2; *(long*)(en + 0x10) = a + 0x1000; *(int*)(en + 0x18) = 3;
+        for (int i = 0; i < 3; i++) { byte* it = m + 0x1000 + i * 0x1F8; it[0] = (byte)(i == 2 ? 1 : 0); *(ushort*)(it + 0x1C) = (ushort)(i + 1); *(long*)(it + 0x20) = 4174370968087487041; }
+        var r = new Dictionary<long, int>(); string s; try { g.Bag(a, 7L << 32 | 2, r); s = r.Count == 1 && r[4174370968087487041] == 3 ? "正常" : "数量不对"; try { g.Bag(a, 8L << 32 | 2, r); s += "，没拦住旧编号"; } catch (ReadFail) { } } catch (ReadFail) { s = "读取失败"; } NativeMemory.Free(m); g.Dispose(); return s;
+    }
+    readonly Dictionary<int, bool> _boxes = new(); Dictionary<int, bool> _saved = new(); Dictionary<long, long>? _prime; DateTime _savedAt, _savedOk; int _savedCount;
+    /// <summary>存档内容（RealmContents）：任务状态表，以及没加载区域里门和梯子的开关记录。每 2 秒读一次。</summary>
+    void Saved(long g)
+    {
+        if ((DateTime.UtcNow - _savedAt).TotalSeconds < 2) return; _savedAt = DateTime.UtcNow; for (int k0 = 0; k0 < 2; k0++) try
+            {
+                long c = P(Shared(g) + 0x1E8), l = P(P(c + 0x28) + 0x10); int n = Rd<int>(l + 0x18); if (n is < 0 or > 100000) throw new ReadFail(); var pr = new Dictionary<long, long>(); if (n > 0) { var a = Arr<long>(P(l + 0x10) + 0x20, n * 2); for (int i = 0; i < n; i++) pr[a[i * 2]] = a[i * 2 + 1]; }
+                l = P(c + 0xF8); n = Rd<int>(l + 0x18); if (n is < 0 or > 200000) throw new ReadFail(); var sv = new Dictionary<int, bool>(); var bx = new Dictionary<int, bool>(); if (n > 0) { var a = Arr<long>(P(l + 0x10) + 0x20, n * 3); for (int i = 0; i < n; i++) { int id = (int)a[i * 3]; if (a[i * 3 + 1] > 0x10000 && (Gates.Doors.Contains(id) || Gates.Ladders.Contains(id))) sv[id] = Rd<byte>(a[i * 3 + 1] + 0x18) != 0; else if (a[i * 3 + 1] > 0x10000 && Gates.KeyBoxes.ContainsKey(id)) bx[id] = Rd<byte>(a[i * 3 + 1] + 0x18) != 0; } }
+                _prime = pr; _saved = sv; _savedCount = n; _savedOk = DateTime.UtcNow; _boxes.Clear(); foreach (var (k, v) in bx) _boxes[k] = v; return;
+            }
+            catch (ReadFail) { }
+        if ((DateTime.UtcNow - _savedOk).TotalSeconds > 10) { _prime = null; _saved = new(); _boxes.Clear(); } // 偶尔一次读不到时沿用；持续读不到就当不知道，避免换存档后沿用旧记录
+    }
+    /// <summary>诊断用：任务目标原始内容。</summary>
+    public string QuestTest()
+    {
+        var sb = new StringBuilder(); var s = Read(); sb.AppendLine(Status); if (s == null) return sb.ToString(); sb.AppendLine($"玩家 {s.X:0.0} {s.Y:0.0} {s.Z:0.0}");
+        long g = Game(); try { long v = Shared(g); sb.AppendLine($"共享数据 {TypeName(v)} 存档内容 {TypeName(P(v + 0x1E8))}，目标表 " + string.Join(" ", Enumerable.Range(0, 3).Select(i => Rd<long>(v + 0x208 + i * 8) is > 0x10000 and var l ? Rd<int>(l + 0x18).ToString() : "空"))); } catch (ReadFail) { sb.AppendLine("共享数据没读到"); }
+        sb.AppendLine($"任务状态 {_prime?.Count.ToString() ?? "没读到"}，存档物件 {_savedCount}，存档里的门和梯子 {_saved.Count}，已加载的 {s.Gate.Live.Count}"); var rules = Gates.Rules(s.Gate); for (int i = 0; i < rules.Length; i++) { var a = Gates.All[i]; sb.AppendLine($"{a.Type} {a.X:0},{a.Y:0},{a.Z:0} " + string.Join(" ", a.Variants.Select(v => $"{(s.Gate.Live.TryGetValue(v.Guid, out bool o) ? "实时" : s.Gate.Saved.TryGetValue(v.Guid, out o) ? "存档" : "未知")}{(o ? "开" : "关")}")) + $" 条件 {Gates.Pass(a.Type == Gates.Type.Teleport ? a.Conds : a.Variants[0].Conds, s.Gate)} → [{rules[i].Fwd}|{rules[i].Back}]"); }
+        sb.AppendLine($"背包物品 {s.Gate.Items?.Count.ToString() ?? "没读到"} 种"); foreach (var k in Gates.KeyBoxes.Values) sb.AppendLine($"钥匙 {k.Box}：{Gates.StateOf(k, s.Gate)}，背包 {s.Gate.Items?.GetValueOrDefault(k.Id)}，拾取点拿走 {(s.Gate.Boxes.TryGetValue(k.Box, out bool bt) ? bt : "未知")}，门 {string.Join(" ", k.Doors.Select(d => $"{d.X:0},{d.Y:0},{d.Z:0}={Gates.IsOpen(d, s.Gate)?.ToString() ?? "未知"}"))}");
+        foreach (var m in s.Npcs.OrderByDescending(n => n.Spawned)) { var p = MapData.Points.Find(p => p.Npc && p.Guid == m.Guid); sb.AppendLine($"商人 {p?.Raw} {m.Guid} {(m.Spawned ? $"在场 {m.X:0},{m.Y:0},{m.Z:0}" : "不在")}"); }
+        if (s.Quest == null) return sb.AppendLine("没有读到目标表").ToString(); foreach (var r in s.Quest) sb.AppendLine($"表{r.List} 类型{r.Type} 目标 {r.Target}");
+        foreach (var k in s.QuestNpcs) sb.AppendLine($"实时NPC {k.Key} {k.Value}"); var guide = new QuestGuide(); guide.SetTargets(s.Quest, s.Gate, s.QuestNpcs, s.X, s.Z, true); foreach (var e in guide.Entries) sb.AppendLine($"任务 {e.Id} {e.Title} {(e.New ? "可接" : "进行中")} 目标 {e.Targets.Count}"); foreach (var t in guide.Targets) sb.AppendLine(t.ToString()); sb.AppendLine($"找不到坐标 {guide.Unknown}");
+        guide.Update(s.X, s.Z, ""); if (guide.Route is { } rt) sb.AppendLine($"指向 {rt.Target.Title} {rt.Target.Key} 直线 {rt.Length:0} 米"); return sb.ToString();
+    }
     /// <summary>游戏内时钟（秒）。</summary>
     double Clock(long frame) => Rd<long>(P(frame + 0x368) + 0xAE0) / 1e7;
     public string ClockTest() { if (!Connect()) return Status; long f() => P(P(P(Game() + 0x410) + 0x18) + 0x18); double a = Clock(f()); var w = Stopwatch.StartNew(); System.Threading.Thread.Sleep(8000); double b = Clock(f()); return $"game {TimeSpan.FromSeconds(b)} 每现实秒 {(b - a) / w.Elapsed.TotalSeconds:0.000}"; }
+    /// <summary>诊断用：任务状态和目标表的原始内容。</summary>
+    public string RawQuests() { if (Read() == null) return Status; var sb = new StringBuilder(); foreach (var (k, v) in _prime ?? new()) sb.AppendLine($"P {k} {v}"); long d = Shared(Game()); for (int i = 0; i < 3; i++) { long l = P(d + 0x208 + i * 8); int n = Rd<int>(l + 0x18), sz = (i == 1 ? 0x18 : 0x20) / 8; if (n == 0) continue; var b = Arr<long>(P(l + 0x10) + 0x20, n * sz); for (int k = 0; k < n; k++) sb.AppendLine($"T{i} " + string.Join(" ", b.Skip(k * sz).Take(sz))); } return sb.ToString(); }
+    /// <summary>诊断用：连续读取 25 秒，统计失败次数和用时。</summary>
+    public string Stable()
+    {
+        int n = 0, bad = 0, noq = 0, nos = 0, noi = 0; double full = 0, quick = 0, max = 0; var seen = new HashSet<string>(); var all = Stopwatch.StartNew(); while (all.Elapsed.TotalSeconds < 25)
+        {
+            var w = Stopwatch.StartNew(); var s = Read(); double ms = w.Elapsed.TotalMilliseconds; full += ms; max = Math.Max(max, ms); n++; if (s == null) bad++; else { if (s.Quest == null) noq++; else seen.Add(string.Join(",", s.Quest.Select(q => $"{q.List}:{q.Target}:{q.Type}").Distinct().OrderBy(q => q))); if (s.Gate.Quests == null) nos++; if (s.Gate.Items == null) noi++; }
+            for (int i = 0; i < 5; i++) { w.Restart(); Read(false); quick += w.Elapsed.TotalMilliseconds; System.Threading.Thread.Sleep(33); }
+        }
+        return $"{Status} 完整读取 {n} 次，失败 {bad}，没有目标 {noq}，没有任务状态 {nos}，没有背包 {noi}；完整平均 {full / n:0.0} ms 最慢 {max:0.0}，快速平均 {quick / n / 5:0.0} ms，目标表出现过 {seen.Count} 种内容";
+    }
+    /// <summary>诊断用：对象的类型名。</summary>
+    string TypeName(long o) { try { long k = P(o); return CStr(P(k + 0x10)); } catch (ReadFail) { return "?"; } }
+    string CStr(long a) { var sb = new StringBuilder(); for (int i = 0; i < 80; i++) { byte c = Rd<byte>(a + i); if (c == 0) break; if (c is < 32 or > 126) return "?"; sb.Append((char)c); } return sb.ToString(); }
+    /// <summary>诊断用：列出对象各字段指向的类型。</summary>
+    public string Dump(string path)
+    {
+        if (!Connect()) return Status; long g = Game(), q = P(g + 0x410), qq = P(q + 0x18); var sb = new StringBuilder(); void D(string n, long o, int from, int to) { sb.AppendLine($"== {n} {o:X} {TypeName(o)}"); for (int i = from; i < to; i += 8) try { long v = Rd<long>(o + i); sb.AppendLine($"  +{i:X} {v:X} {(v > 0x10000 ? TypeName(v) : "")}"); } catch (ReadFail) { } }
+        D("game", g, 0x10, 0x480); D("q", q, 0x10, 0x80); D("qq", qq, 0x10, 0x80); D("sim", P(g + 0x10), 0x10, 0x30); foreach (int a in new[] { 0x10, 0x18, 0x20 }) try { D($"sim{a:X}", P(P(g + 0x10) + a), 0x190, 0x1C8); } catch (ReadFail) { } foreach (int a in new[] { 0x10, 0x18, 0x20, 0x28 }) try { long f = P(qq + a); D($"frame{a:X}", f, 0x180, 0x1D0); long y = P(f + 0x1B8); D("sync", y, 0x10, 0x40); if (TypeName(y).StartsWith("Frame")) D("syncframe", y, 0x190, 0x1C8); } catch (ReadFail) { } return sb.ToString();
+    }
     /// <summary>诊断用：逐级走一遍指针，指出断在哪一步。</summary>
     public string Trace()
     {

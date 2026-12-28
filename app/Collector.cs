@@ -7,7 +7,7 @@ public sealed class Collector
     const int Stable = 6; // 区域加载后连续确认的次数，避免加载途中误判
     readonly Dictionary<string, int> _loaded = new(); readonly HashSet<string> _seen = new(); List<IGrouping<string, Pt>>? _areas;
     /// <summary>拿走后实体会直接消失的点。</summary>
-    static bool Leaves(Pt p) => p.Once || p.Cat is "宝箱" or "发光物品" or "关键道具" or "上锁的门";
+    static bool Leaves(Pt p) => p.Once || p.Cat is "宝箱" or "发光物品" or "关键道具" or "钥匙" or "上锁的门";
     /// <returns>需要保存的采集记录有变化时返回 true。</returns>
     public bool Update(Settings s, GameLink.Snapshot snap, Dictionary<string, bool> live)
     {
@@ -16,12 +16,12 @@ public sealed class Collector
         bool changed = false; live.Clear(); MapData.ClearLive();
         foreach (var a in _areas)
         {
-            int total = 0, hit = 0; foreach (var p in a) if (p.Variant == 0 && p.Cat != "商人" && !Leaves(p)) { total++; if (now.ContainsKey(p.Guid)) hit++; }
+            int total = 0, hit = 0; foreach (var p in a) if (p.Variant == 0 && !p.Npc && !Leaves(p)) { total++; if (now.ContainsKey(p.Guid)) hit++; }
             int c = _loaded[a.Key] = total > 0 && hit * 10 >= total * 9 ? Math.Min(_loaded.GetValueOrDefault(a.Key) + 1, Stable) : 0; bool ready = c >= Stable;
             foreach (var p in a)
             {
                 if (p.Rep != p) continue;
-                if (p.Cat == "商人")
+                if (p.Npc)
                 {
                     bool any = false; foreach (var q in p.Members) if (npc.TryGetValue(q.Guid, out var n)) { if (!any) { p.LX = q.X; p.LY = q.Y; p.LZ = q.Z; } any = true; if (n.Spawned) { p.Here = true; p.LX = n.X; p.LY = n.Y; p.LZ = n.Z; break; } }
                     p.Absent = !any && ready; continue;
