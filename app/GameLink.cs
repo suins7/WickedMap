@@ -195,7 +195,7 @@ public sealed unsafe class GameLink : IDisposable
         foreach (var m in s.Npcs.OrderByDescending(n => n.Spawned)) { var p = MapData.Points.Find(p => p.Npc && p.Guid == m.Guid); sb.AppendLine($"商人 {p?.Raw} {m.Guid} {(m.Spawned ? $"在场 {m.X:0},{m.Y:0},{m.Z:0}" : "不在")}"); }
         if (s.Quest == null) return sb.AppendLine("没有读到目标表").ToString(); foreach (var r in s.Quest) sb.AppendLine($"表{r.List} 类型{r.Type} 目标 {r.Target}");
         foreach (var k in s.QuestNpcs) sb.AppendLine($"实时NPC {k.Key} {k.Value}"); var guide = new QuestGuide(); guide.SetTargets(s.Quest, s.Gate, s.QuestNpcs, s.X, s.Z, true); foreach (var e in guide.Entries) sb.AppendLine($"任务 {e.Id} {e.Title} {(e.New ? "可接" : "进行中")} 目标 {e.Targets.Count}"); foreach (var t in guide.Targets) sb.AppendLine(t.ToString()); sb.AppendLine($"找不到坐标 {guide.Unknown}");
-        guide.Update(s.X, s.Z, ""); if (guide.Route is { } rt) sb.AppendLine($"指向 {rt.Target.Title} {rt.Target.Key} 直线 {rt.Length:0} 米"); return sb.ToString();
+        guide.Update(s.X, s.Y, s.Z, "", s.Gate); for (int i = 0; i < 100 && guide.Runs == 0; i++) System.Threading.Thread.Sleep(50); guide.Update(s.X, s.Y, s.Z, "", s.Gate); if (guide.Route is { } rt) sb.AppendLine($"指向 {rt.Target.Title} {rt.Target.Key} {(rt.Legs == null ? "直线" : "路线")} {rt.Length:0} 米"); return sb.ToString();
     }
     /// <summary>游戏内时钟（秒）。</summary>
     double Clock(long frame) => Rd<long>(P(frame + 0x368) + 0xAE0) / 1e7;
@@ -216,6 +216,13 @@ public sealed unsafe class GameLink : IDisposable
     string TypeName(long o) { try { long k = P(o); return CStr(P(k + 0x10)); } catch (ReadFail) { return "?"; } }
     string CStr(long a) { var sb = new StringBuilder(); for (int i = 0; i < 80; i++) { byte c = Rd<byte>(a + i); if (c == 0) break; if (c is < 32 or > 126) return "?"; sb.Append((char)c); } return sb.ToString(); }
     /// <summary>诊断用：列出对象各字段指向的类型。</summary>
+    /// <summary>开发用：玩家角色的碰撞半径和会挡住它的碰撞层。</summary>
+    public string Body()
+    {
+        if (!Connect()) return Status; LoadTypes(); if ((Rd<int>(Game() + 0x2C0) & 2) == 0) return "不是离线单人"; var f = Open(P(P(P(Game() + 0x410) + 0x18) + 0x18)); int hero = Id("HeroComponent"), cc = Id("CharacterControllerComponent"); var sb = new StringBuilder();
+        for (int e = 0; e < f.Cap; e++) if (Has(f, e, hero) && Has(f, e, cc)) { long a = Comp(f, e, cc, 296); int m = Rd<int>(a + 0x108); sb.AppendLine($"半径 {Rd<long>(a + 0xF0) / 65536.0:0.00} 重量 {Rd<long>(a + 0x100) / 65536.0:0.0} 掩码 {m} 不挡的层 {string.Join(",", Enumerable.Range(0, 32).Where(k => (m >> k & 1) == 0))}"); }
+        return sb.ToString();
+    }
     public string Dump(string path)
     {
         if (!Connect()) return Status; long g = Game(), q = P(g + 0x410), qq = P(q + 0x18); var sb = new StringBuilder(); void D(string n, long o, int from, int to) { sb.AppendLine($"== {n} {o:X} {TypeName(o)}"); for (int i = from; i < to; i += 8) try { long v = Rd<long>(o + i); sb.AppendLine($"  +{i:X} {v:X} {(v > 0x10000 ? TypeName(v) : "")}"); } catch (ReadFail) { } }

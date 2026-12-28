@@ -9,8 +9,8 @@ public sealed class SettingsWindow : Window
         _o = o; Title = "恶意不息小地图 设置"; Width = 470; Height = 720; Topmost = true; WindowStartupLocation = WindowStartupLocation.CenterScreen; FontFamily = new("Microsoft YaHei UI"); FontSize = 13; Content = new ScrollViewer { Content = _p, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Head("连接游戏"); Check("读取我的位置（只读，仅离线单人）", S.ConnectGame, v => S.ConnectGame = v); _p.Children.Add(new TextBlock { Text = "测试功能。只读取游戏内存，不写入，也不改动游戏文件。", Opacity = 0.7, TextWrapping = TextWrapping.Wrap });
         Head("跟随游戏"); Check("切出或最小化游戏时隐藏小地图", S.FollowGame, v => S.FollowGame = v); Check("鼠标在小地图上时不操作游戏", S.GuardMouse, v => S.GuardMouse = v); Check("退出游戏后自动关闭小地图", S.ExitWithGame, v => S.ExitWithGame = v);
-        Head("任务指引"); Check("显示当前任务的目标点（需连接游戏）", S.ShowQuests, v => S.ShowQuests = v); Check("也显示可以接的新任务", S.ShowNewQuests, v => S.ShowNewQuests = v); Check("在小地图边上显示任务图标", S.QuestIcon, v => { S.QuestIcon = v; _o.SyncPanel(); });
-        _p.Children.Add(new TextBlock { Text = "点小地图边上的“任务”图标可以选择要指引的任务，默认指向最近的，也可以选“不指引任务”。箭头指向目标的方向，距离是直线距离，不是实际要走的路。", Opacity = 0.7, TextWrapping = TextWrapping.Wrap });
+        Head("任务指引"); Check("显示当前任务的目标点（需连接游戏）", S.ShowQuests, v => S.ShowQuests = v); Check("画出去目标的路线", S.ShowRoute, v => S.ShowRoute = v); Check("也显示可以接的新任务", S.ShowNewQuests, v => S.ShowNewQuests = v); Check("在小地图边上显示任务图标", S.QuestIcon, v => { S.QuestIcon = v; _o.SyncPanel(); });
+        _p.Children.Add(new TextBlock { Text = "点小地图边上的“任务”图标可以选择要指引的任务，默认指向最近的，也可以选“不指引任务”。路线优先走宽的路，会绕开梯子、攀爬、跳下和窄路；没有别的路时才走，路线上的小箭头朝下是要跳下去，朝上是要攀爬或爬梯子。没打开的门也会绕开，绕不开时用红色标记标出。", Opacity = 0.7, TextWrapping = TextWrapping.Wrap });
         if (Updater.Enabled)
         {
             Head("更新"); var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 4) }; var b = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new(10, 3, 10, 3), Margin = new(0, 2, 0, 4) };

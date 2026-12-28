@@ -72,7 +72,7 @@ public sealed class PathGraph
         why = ""; if (rules != null && _gates[poly] is { } gs) foreach (int g in gs) { why = Cross(Gates.All[g], rules[g], p, a); if (why == "" && k > Kind.Walk) why = k is Kind.Ladder or Kind.Teleport ? Link(Gates.All[g], rules[g], a, b, k) : Cross(Gates.All[g], rules[g], a, b, k); if (why != "") return g; } return -1;
     }
     // 寻路用的编号：_edge0[多边形] 是它第一条连接的编号，_first[连接] 是该连接第一个取样点的编号
-    (P3 A, P3 B)[] _tele = Array.Empty<(P3, P3)>(); int[] _edge0 = Array.Empty<int>(), _first = Array.Empty<int>(), _polyOf = Array.Empty<int>(), _edgeOf = Array.Empty<int>(); float[]? _cost; int[]? _prev, _stamp; int _run; List<Edge>? _es;
+    (P3 A, P3 B)[] _tele = Array.Empty<(P3, P3)>(); int[] _edge0 = Array.Empty<int>(), _first = Array.Empty<int>(), _polyOf = Array.Empty<int>(), _edgeOf = Array.Empty<int>(); float[]? _cost; int[]? _prev, _stamp; int _run; List<Edge>? _es; List<int> _ids = new();
     void Number()
     {
         _edge0 = new int[_poly.Length + 1]; for (int i = 0; i < _poly.Length; i++) _edge0[i + 1] = _edge0[i] + _adj[i].Count; int m = _edge0[^1]; _first = new int[m + 1]; _polyOf = new int[m];
@@ -80,6 +80,20 @@ public sealed class PathGraph
         _tele = _adj.SelectMany(l => l).Where(e => e.Kind == Kind.Teleport).Select(e => (e.A, e.B)).Distinct().ToArray(); _edgeOf = new int[_first[m]]; for (int e = 0; e < m; e++) for (int t = _first[e]; t < _first[e + 1]; t++) _edgeOf[t] = e;
     }
     static P3 Sample(Edge e, int t, int n) { if (n == 1) return Mix(e.A, e.B, .5); double l = D3(e.A, e.B), m = Math.Min(.3, l / 4) / l; return Mix(e.A, e.B, m + (1 - 2 * m) * t / (n - 1)); }
+    // 选路：优先走宽的路。每条通道的路面宽度由 --widths 按碰撞模型量出，单位 0.25 米，0 表示没有数据
+    /// <summary>开发对比用：按旧规则只找最短的路。</summary>
+    public static bool Plain; public static double BigDrop = double.TryParse(Environment.GetEnvironmentVariable("WM_DROP"), out var bd) ? bd : 160;
+    byte[] _wide = Array.Empty<byte>();
+    public void LoadWidths(Stream s) { using var z = new BrotliStream(s, CompressionMode.Decompress); var ms = new MemoryStream(); z.CopyTo(ms); if (ms.Length != _edge0[^1]) throw new InvalidDataException("路宽和路线图不是同一次生成的"); _wide = ms.ToArray(); }
+    /// <summary>走在这么宽的路上，一米当几米算。</summary>
+    double Rough(int edge) { if (Plain) return 1; if (_wide.Length == 0 || _wide[edge] == 0) return 1.6; double w = _wide[edge] / 4.0; return w >= 5 ? 1 : w >= 3.5 ? 1.15 : w >= 2.5 ? 1.4 : w >= 1.75 ? 2 : w >= 1.2 ? 3.5 : w >= .8 ? 7 : 40; }
+    /// <summary>不是平地步行的连接相当于多走多少米：能不爬、不跳就不爬、不跳。</summary>
+    static double Extra(Edge e)
+    {
+        if (Plain) return e.Cost; double m = e.Cost >= Maybe ? Maybe : 0, c = e.Cost - m, dy = e.B.Y - e.A.Y;
+        return m + e.Kind switch { Kind.Ladder => 160 + Math.Abs(dy) * 2, Kind.Climb => 240 + Math.Abs(dy) * 4, Kind.Drop => -dy < -.5 ? 200 : Math.Abs(dy) <= .5 ? 60 : -dy <= 1.2 ? 40 : (-dy > 2 ? BigDrop : 160) - dy * 15, Kind.Pass => c + (Math.Abs(dy) > .4 ? 6 : 0), _ => c };
+    }
+    const double Sometimes = 15; /* 平时能走，只在某一套场景里有东西挡着（例如圣城正门），不算障碍 */ [ThreadStatic] static bool _open;
     const double Maybe = 300; /* 随剧情或建设进度才能通过的连接 */ const double Blocked = 5000; // 有别的路就绕开；没有别的路时仍给出路线并标明障碍
 
     /// <summary>寻路。返回 null 表示没有找到可行路线。</summary>
@@ -101,13 +115,13 @@ public sealed class PathGraph
         void From(int poly, P3 p, double c0, int id)
         {
             if (poly == g) { double c = c0 + D3(p, gp) + (Hit(g, rules, p, gp, gp, Kind.Walk, out _) >= 0 ? Blocked : 0); if (c < bestEnd) { bestEnd = c; endAt = id; } }
-            double w = _area[poly] == 15 ? 3 : 1; var l = _adj[poly];
+            double w = _area[poly] == 15 ? 5 : 1; var l = _adj[poly];
             for (int k = 0; k < l.Count; k++)
             {
-                var e = l[k]; int b = _first[_edge0[poly] + k], m = _first[_edge0[poly] + k + 1] - b; bool walk = e.Kind <= Kind.Step;
+                var e = l[k]; int b = _first[_edge0[poly] + k], m = _first[_edge0[poly] + k + 1] - b; bool walk = e.Kind <= Kind.Step; double rough = walk || e.Kind == Kind.Pass ? Rough(_edge0[poly] + k) : 1.6, extra = Extra(e) + (e.Kind == Kind.Pass ? D3(e.A, e.B) * (rough - 1) : 0);
                 for (int t = 0; t < m; t++)
                 {
-                    int to = b + t; if (stamp[to] == -run0) continue; bool old = stamp[to] == run0; var at = walk ? Sample(e, t, m) : e.B; var a = walk ? at : e.A; double c = c0 + D3(p, a) * w + e.Cost; if (old && cost[to] <= c || c >= bestEnd) continue; if (Hit(poly, rules, p, a, at, e.Kind, out _) >= 0) { c += Blocked; if (old && cost[to] <= c || c >= bestEnd) continue; }
+                    int to = b + t; if (stamp[to] == -run0) continue; bool old = stamp[to] == run0; var at = walk ? Sample(e, t, m) : e.B; var a = walk ? at : e.A; double far = D3(p, a), c = c0 + far * w * rough * (Math.Abs(p.Y - a.Y) > far * .65 ? 1.6 : 1) + extra + (walk && m >= 4 && (t == 0 || t == m - 1) ? 1 : 0); if (old && cost[to] <= c || c >= bestEnd) continue; if (Hit(poly, rules, p, a, at, e.Kind, out _) >= 0) { c += Blocked; if (old && cost[to] <= c || c >= bestEnd) continue; }
                     stamp[to] = run0; cost[to] = (float)c; prev[to] = id; q.Enqueue(to, (float)(c + Left(at)));
                 }
             }
@@ -118,7 +132,7 @@ public sealed class PathGraph
             From(s, sp, 0, Start); (double D, int Id, P3 P) near = (double.MaxValue, -2, default);
             while (q.TryDequeue(out int id, out float c)) { if (c >= bestEnd) break; if (stamp[id] == -run0) continue; stamp[id] = -run0; var x = Node(id); if (endAt == -2) { double d = D3(x.At, to); if (d < near.D) near = (d, id, x.At); } From(x.E.To, x.At, cost[id], id); }
             if (endAt == -2) { if (near.D > 8) return null; endAt = near.Id; gp = near.P; } // 目标那一小块上不去：带到旁边最近的地方
-            var es = new List<Edge>(); for (int id = endAt; id != Start; id = prev[id]) es.Add(Node(id).E); es.Reverse(); _es = es;
+            var es = new List<Edge>(); for (int id = endAt; id != Start; id = prev[id]) es.Add(Node(id).E); es.Reverse(); _es = es; _ids = new(); for (int id = endAt; id != Start; id = prev[id]) _ids.Add(id);
         }
         var r = new List<Leg>(); var cur = sp; var run = new List<Edge>();
         void Flush(P3 end) { foreach (var x in Pull(cur, end, run)) { r.Add(new(cur, x, Kind.Walk)); cur = x; } run.Clear(); }
@@ -133,7 +147,7 @@ public sealed class PathGraph
     static List<P3> Pull(P3 a, P3 b, List<Edge> ps)
     {
         var o = new List<P3>(); var L = new List<P3>(); var R = new List<P3>(); var c = a;
-        foreach (var e in ps) { var l = e.A; var r = e.B; var m = Mix(l, r, .5); var ls = Mix(l, r, D3(l, r) > 1 ? .3 / D3(l, r) : .3); var rs = Mix(r, l, D3(l, r) > 1 ? .3 / D3(l, r) : .3); L.Add(ls); R.Add(rs); }
+        foreach (var e in ps) { var l = e.A; var r = e.B; var m = Mix(l, r, .5); double wide = D3(l, r), keep = wide < .01 ? .3 : Math.Clamp(wide * .3, .3 * Math.Min(1, wide), 1.2) / wide; var ls = Mix(l, r, keep); var rs = Mix(r, l, keep); L.Add(ls); R.Add(rs); }
         L.Add(b); R.Add(b); double A(P3 p, P3 q, P3 r) => (q.X - p.X) * (double)(r.Z - p.Z) - (q.Z - p.Z) * (double)(r.X - p.X);
         P3 ap = a, lf = a, rt = a; int li = -1, ri = -1; int guard = 0;
         for (int i = 0; i < L.Count && guard++ < 200000; i++)
@@ -145,6 +159,49 @@ public sealed class PathGraph
         o.Add(b); return o;
     }
 
+    /// <summary>开发用：量出每条通道处的路面宽度（四个方向里最窄的一个，最多 8 米）。</summary>
+    public string Compare(IEnumerable<(P3 A, P3 B)> trips)
+    {
+        var sb = new System.Text.StringBuilder(); var sum = new double[2, 8]; int n = 0, none = 0; double slow = 0; foreach (var (a, b) in trips)
+        {
+            string line = $"{a.X:0},{a.Y:0},{a.Z:0} → {b.X:0},{b.Y:0},{b.Z:0}"; var rs = new List<Leg>?[2]; var t = new double[2, 8]; for (int v = 0; v < 2; v++)
+            {
+                Plain = v == 0; var sw = System.Diagnostics.Stopwatch.StartNew(); rs[v] = Find(a, b, out double len); if (v == 1) slow = Math.Max(slow, sw.Elapsed.TotalMilliseconds); if (rs[v] == null) continue; t[v, 0] = len; foreach (var l in rs[v]!) if (l.Kind is Kind.Ladder or Kind.Climb or Kind.Drop) t[v, l.Kind == Kind.Ladder ? 1 : l.Kind == Kind.Climb ? 2 : l.A.Y - l.B.Y > 1.2 ? 4 : 3]++;
+                double nar = 0; foreach (int id in _ids) if (_edgeOf[id] is var x && _wide.Length > 0 && _adj[_polyOf[x]][x - _edge0[_polyOf[x]]].Kind <= Kind.Step) { if (_wide[x] is > 0 and < 7) nar++; if (_wide[x] == 0) t[v, 7]++; } t[v, 5] = nar; t[v, 6] = _ids.Count;
+            }
+            Plain = false; if (rs[0] == null || rs[1] == null) { none++; sb.AppendLine(line + " 没有路线"); continue; } n++; for (int v = 0; v < 2; v++) { for (int k = 0; k < 8; k++) sum[v, k] += t[v, k]; line += $" | {t[v, 0]:0} 米 梯{t[v, 1]} 爬{t[v, 2]} 小跳{t[v, 3]} 大跳{t[v, 4]} 窄{t[v, 5]}/{t[v, 6]}"; } sb.AppendLine(line);
+        }
+        string S(int v) => $"路程 {sum[v, 0] / n:0} 米，梯子 {sum[v, 1]}，攀爬 {sum[v, 2]}，小落差 {sum[v, 3]}，跳下 {sum[v, 4]}，窄处 {sum[v, 5]}/{sum[v, 6]}，没有宽度数据 {sum[v, 7]}"; return $"路线 {n}，没有 {none}，最慢 {slow:0} ms\n旧：{S(0)}\n新：{S(1)}\n" + sb;
+    }
+    public string Widths(Collision C, string dst)
+    {
+        int n = _edge0[^1]; var o = new byte[n]; var memo = new System.Collections.Concurrent.ConcurrentDictionary<(int, int, int), byte>();
+        byte At(P3 p)
+        {
+            return memo.GetOrAdd(((int)Math.Floor(p.X * 2), (int)Math.Floor(p.Y), (int)Math.Floor(p.Z * 2)), _ =>
+            {
+                double g = C.Ground(p.X, p.Y, p.Z, .8, 1.4); if (double.IsNaN(g)) return 0; double best = 8;
+                for (int k = 0; k < 4 && best > .3; k++)
+                {
+                    double u = Math.Sin(k * Math.PI / 4), v = Math.Cos(k * Math.PI / 4), sum = 0; foreach (int sg in new[] { 1, -1 })
+                    {
+                        double y = g; const double S = .4; P3 q = new(p.X, (float)y, p.Z); for (int i = 1; i <= 10; i++)
+                        {
+                            double x = p.X + u * sg * S * i, z = p.Z + v * sg * S * i, h = C.Ground(x, y, z, .55, .6); P3 b = new((float)x, double.IsNaN(h) ? q.Y : (float)h, (float)z), a1 = new(q.X, q.Y + .95f, q.Z), b1 = new(b.X, b.Y + .95f, b.Z); double t = C.Ray(a1, b1);
+                            if (t <= 1) { sum += S * t; break; } if (double.IsNaN(h)) { sum += S * .5; break; } if (!C.Clear(new(q.X, q.Y + 1.5f, q.Z), new(b.X, b.Y + 1.5f, b.Z))) { sum += S * .5; break; } sum += S; q = b; y = h;
+                        }
+                    }
+                    best = Math.Min(best, sum);
+                }
+                return (byte)Math.Clamp((int)Math.Round(best * 4), 1, 32);
+            });
+        }
+        System.Threading.Tasks.Parallel.For(0, _poly.Length, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i => { Collision.Skip = true; for (int k = 0; k < _adj[i].Count; k++) { var e = _adj[i][k]; if (e.Kind is Kind.Walk or Kind.Step or Kind.Pass) o[_edge0[i] + k] = At(Mix(e.A, e.B, .5)); } Collision.Skip = false; });
+        using (var f = File.Create(dst)) using (var z = new BrotliStream(f, CompressionLevel.SmallestSize)) z.Write(o);
+        var hist = new int[9]; foreach (byte b in o) hist[Math.Min(8, b / 4)]++; return $"通道 {n}，量了 {memo.Count} 处；宽度（米）" + string.Join(" ", hist.Select((c, i) => $"{i}:{c}")) + $"；没有数据 {o.Count(b => b == 0)}；文件 {new FileInfo(dst).Length / 1024} KB";
+    }
+    /// <summary>开发用：读路线图，旁边有同名的 .wid 路宽文件时一起读。</summary>
+    public static PathGraph Open(string path) { PathGraph g; using (var f = File.OpenRead(path)) g = Load(f); var w = Path.ChangeExtension(path, ".wid"); if (File.Exists(w)) using (var f = File.OpenRead(w)) g.LoadWidths(f); return g; }
     public static PathGraph Load(Stream st)
     {
         // 文件由几列组成，坐标以 1/32 米为单位存差值；普通步行连接只存一个方向
@@ -201,7 +258,7 @@ public sealed class PathGraph
             }
             for (int c = r.ReadInt32(); c > 0; c--) links.Add((r.ReadInt32(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle())));
         }
-        var C = Collision.Load(col, l => l is 11 or 17 or 22 or 31); log.AppendLine(C.Info); var gone = new HashSet<int>(); /* 已经换成小格子的导航地面 */ var rect = new List<(int, List<List<int>>)>(); var extraE = new List<(int, Edge)>(); var extraB = new List<(int, P3, P3)>(); int navCount = poly.Count; Patch();
+        var C = Collision.Load(col, Collision.Solid); log.AppendLine(C.Info); var gone = new HashSet<int>(); /* 已经换成小格子的导航地面 */ var rect = new List<(int, List<List<int>>)>(); var extraE = new List<(int, Edge)>(); var extraB = new List<(int, P3, P3)>(); int navCount = poly.Count; Patch();
         // 敌人用的导航网格没有覆盖玩家能去的全部地方（例如梯子顶上的平台）：从梯子两端和物品旁边出发，按碰撞模型补出能站的地面
         void Patch()
         {
@@ -330,7 +387,7 @@ public sealed class PathGraph
             // 连接点在地面边缘，要先能从这块地面里面走到边缘
             bool In(int i, P3 p) { var c = Mix(p, Mid(poly[i]), Math.Min(1, .35 / (D3(p, Mid(poly[i])) + .01))); double g = C.Ground(p.X, p.Y, p.Z, .5, 1.2), h = C.Ground(c.X, c.Y, c.Z, .6, 1.2); if (double.IsNaN(g) || double.IsNaN(h)) return true; Collision.Skip = true; bool ok = C.Clear(Up(c, h + .7), Up(p, g + .7)) && C.Clear(Up(c, h + 1.25), Up(p, g + 1.25)); Collision.Skip = false; return ok; }
             // 剧情障碍、建设项目出现前后各核对一次：任何一种情况能过就保留，只在一种情况下能过的加很高的代价
-            static (bool Any, bool Sure) Both(Func<bool> f) { bool a = f(); Collision.Skip = true; bool b = f(); Collision.Skip = false; return (a || b, a && b); }
+            static (bool Any, bool Sure) Both(Func<bool> f) { bool a = f(); Collision.Skip = true; bool b = f(); Collision.Skip = false; _open = b; return (a || b, a && b); }
             // 只差一点就相连的地面：有碰撞模型时必须真的走得过去
             int cut = 0; E.RemoveAll(e => { if (e.E.Kind != Kind.Step) return false; var m = Mix(e.E.A, e.E.B, .5); var p = Mix(m, Mid(poly[e.A]), Math.Min(1, .5 / (D3(m, Mid(poly[e.A])) + .01))); var q = Mix(m, Mid(poly[e.E.To]), Math.Min(1, .5 / (D3(m, Mid(poly[e.E.To])) + .01))); if (!Has(p) || !Has(q)) return false; var (yes, _) = Both(() => C.Clear(Up(p, p.Y + .9), Up(q, q.Y + .9)) || Walk(p, q)); if (!yes) cut++; return !yes; });
             static P3 Mid(P3[] p) => new(p.Average(v => v.X), p.Average(v => v.Y), p.Average(v => v.Z));
@@ -349,7 +406,7 @@ public sealed class PathGraph
                     foreach (var (_, ib, q) in near)
                     {
                         if (!seen.Add(ib)) continue; if (root[ia] == root[ib] ? ++same > 4 : ++tried > 16) continue; if (!(has ??= Has(p) && In(ia, p))) break; double d = D2(p.X, p.Z, q.X, q.Z), dy = q.Y - p.Y; if (!Has(q) || !In(ib, q)) continue;
-                        void Put(Kind k, double c, bool sure) => found.Add((ia, ib, k, p, q, sure ? c : c + Maybe)); (bool Any, bool Sure) t1;
+                        void Put(Kind k, double c, bool sure) => found.Add((ia, ib, k, p, q, sure ? c : c + (_open ? Sometimes : Maybe))); (bool Any, bool Sure) t1;
                         if (Math.Abs(dy) <= Math.Max(.6, d * 1.2)) { t1 = Both(() => Walk(p, q)); if (t1.Any) Put(Kind.Pass, .2 + d, t1.Sure); if (t1.Sure) continue; }
                         if (Math.Abs(dy) <= .5 && d > .8) { t1 = Both(() => Over(q, p) && Over(p, q)); if (t1.Any) Put(Kind.Drop, 4 + d, t1.Sure); if (t1.Sure) continue; } // 助跑跳过缺口
                         if (dy < -.5 && d <= (dy < -3 ? 2.2 : 3.3)) { t1 = Both(() => Over(q, p)); if (t1.Any) Put(Kind.Drop, 1.5 + d - dy * .5 + Math.Max(0, -dy - 3) * 2, t1.Sure); }

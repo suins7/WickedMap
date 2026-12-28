@@ -1,5 +1,20 @@
 # 更新记录 / Changelog
 
+## 0.2.1（2026-12-29）
+
+- 新增：路线导航重新加入，画出去任务目标的路线并显示路程
+- 改进：优先走宽的路，尽量绕开梯子、攀爬、跳下和窄路
+- 改进：按游戏里角色真实的碰撞规则重算能走的路，圣城正门等处不再绕路
+- 修复：路线跟不上玩家位置。现在路线会一直连着玩家，走偏后自动重算
+- 新增：设置里可以关闭路线，只用箭头
+
+*English*
+- Added: route navigation is back, showing a route to the quest target and the walking distance
+- Improved: routes prefer wide paths and avoid ladders, climbing, drops and narrow gaps
+- Improved: walkable paths were recalculated with the character's real collision rules, so routes no longer detour around places such as the main gate of Sacrament
+- Fixed: the route lagged behind the player. It now stays attached and recalculates when you leave it
+- Added: a setting to turn the route off and use only the arrow
+
 ## 0.1.19（2026-12-28）
 
 - 改进：任务指引改为用一个箭头指向目标，并显示直线距离，以及目标比你高或低多少米

@@ -87,7 +87,7 @@ public sealed class OverlayWindow : Window
         Map.HasPlayer = true; Map.PX = _tx = s.X; Map.PY = s.Y; Map.PZ = _tz = s.Z; Map.Yaw = s.Yaw; var r = MapData.Find(s.X, s.Y, s.Z);
         if (Map.Follow) { Map.Region = r; Map.CX = _tx; Map.CZ = _tz; } if (r == null) Map.Note = "这个地点没有地图数据"; if (s.Full && _col.Update(S, s, Map.LiveGone)) Dirty();
         if (s.Full) Map.Gate = s.Gate;
-        if (!S.ShowQuests) _quest.Clear(); else { if (s.Full) _quest.SetTargets(s.Quest, s.Gate, s.QuestNpcs, s.X, s.Z, S.ShowNewQuests); _quest.Update(s.X, s.Z, S.QuestPick); } SyncPanel(); if (s.Full && Panel.IsVisible) Panel.Fill();
+        if (!S.ShowQuests) _quest.Clear(); else { if (s.Full) _quest.SetTargets(s.Quest, s.Gate, s.QuestNpcs, s.X, s.Z, S.ShowNewQuests); _quest.Update(s.X, s.Y, s.Z, S.QuestPick, s.Gate); } SyncPanel(); if (s.Full && Panel.IsVisible) Panel.Fill();
         Map.Quests = _quest.Targets; Map.Offers = _quest.Offers; Map.Route = _quest.Route; Map.InvalidateVisual();
     }
     protected override void OnClosed(EventArgs e) { _guard.Stop(); _hover.Stop(); _watch.Stop(); _save.Stop(); _stop.Cancel(); Panel.Close(); Tip.Close(); for (int i = 0; i < Keys.Length; i++) UnregisterHotKey(_hwnd, i + 1); S.Save(); base.OnClosed(e); }

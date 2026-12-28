@@ -29,7 +29,9 @@ It is not a mod, and nothing goes into the game folder. The whole tool is a sing
 - Opened doors are detected automatically
 
 **Quest guidance**
-- An arrow points to the quest target, with straight-line distance and height difference
+- A route to the quest target, with walking distance and height difference. It stays attached to you as you move
+- Prefers wide paths and avoids ladders, climbing, drops, narrow gaps and doors that are still closed
+- When no route is found, an arrow shows the direction and straight-line distance
 - Click the 任务 (Quests) icon beside the minimap to choose a quest, or turn guidance off
 
 **Stays out of the way**
@@ -74,7 +76,8 @@ Version 0.1.11 and later check for updates at startup and can update with one cl
 
 ## Known limits
 
-- The quest arrow shows the straight-line direction, not a walkable route. For targets in another area, only the area name is shown.
+- Routes are calculated from the terrain in the game files and have not all been walked in the game, so a few spots may not be passable. Please report them with a screenshot. You can also turn routes off in settings and use the arrow only.
+- A few targets have no route and show only direction and straight-line distance. If such a target is in another area, only the area name is shown.
 - Random chests only appear once the area around them has loaded.
 - Resource respawn times are estimates.
 - The state of a few doors may be wrong.

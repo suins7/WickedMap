@@ -12,6 +12,8 @@ public sealed class Collision
     static int I(byte[] b, int o) => BitConverter.ToInt32(b, o); static uint U16(byte[] b, int o) => BitConverter.ToUInt16(b, o);
     static float F(long v) => v / 65536f;
 
+    /// <summary>会挡住玩家的碰撞层，来自游戏里玩家角色自己的碰撞掩码（--body 可读取，半径 0.4 米）。20 和 22 不挡玩家，圣城正门上就有一道 22。</summary>
+    public static bool Solid(byte layer) => layer is 11 or 17 or 18 or 21 or 31;
     /// <summary>src 由 export_collision.py 生成：每个模型依次为 根范围、三角形树、棱边范围、棱边树。</summary>
     public static Collision Load(string src, Func<byte, bool> solid)
     {
